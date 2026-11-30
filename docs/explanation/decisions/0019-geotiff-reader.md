@@ -54,7 +54,8 @@ Umsetzung im Raster-Adapter (`internal/adapters/raster`):
   der Maske oder dem Alpha-Band der Datei und vergleicht nur mit `nodata` aus dem
   Manifest. Das Verhalten bleibt damit wie bisher.
 - Kategoriale Layer lehnen einen nicht-ganzzahligen Pixelwert mit einem Fehler ab,
-  statt ihn stillschweigend abzuschneiden.
+  statt ihn stillschweigend abzuschneiden. 64-Bit-Integer-Bänder weisen sie schon beim
+  Öffnen ab: Klassencodes über 2⁵³ würden beim Weg über `float64` gerundet.
 - `gomodguard` sperrt `tingold/gocog`, damit es nicht über einen Umweg zurückkommt.
 
 Die Bibliothek hat noch keinen getaggten Release. ortus pinnt deshalb einen Commit

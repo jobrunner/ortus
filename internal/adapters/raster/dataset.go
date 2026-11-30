@@ -41,6 +41,20 @@ func checkContinuous(ds *geotiff.Dataset, what string) error {
 	return nil
 }
 
+// checkCategorical validates that a dataset's class codes survive the float64
+// samples come back as. 64-bit integers do not: codes beyond 2^53 round to a
+// neighboring integer, which the integer check at query time cannot detect, so
+// the lookup would pick the wrong mapping entry. `what` labels the error.
+func checkCategorical(ds *geotiff.Dataset, what string) error {
+	switch dt := ds.DataType(); {
+	case dt == geotiff.Int64 || dt == geotiff.Uint64:
+		return fmt.Errorf("%s: categorical layers need class codes that fit in 32 bits, got data type %s", what, dt)
+	case !isNumericDataType(dt):
+		return fmt.Errorf("%s: categorical layers need a real-valued numeric band, got data type %s", what, dt)
+	}
+	return nil
+}
+
 // isNumericDataType reports whether samples of a data type are single real
 // numbers. Complex types hold two values per sample, Unknown none.
 func isNumericDataType(dt geotiff.DataType) bool {

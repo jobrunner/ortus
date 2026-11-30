@@ -365,3 +365,23 @@ func TestCloseRemovesBundle(t *testing.T) {
 		t.Errorf("unpack dir not cleaned: %v", entries)
 	}
 }
+
+// TestCategoricalRejectsInt64 pins that a categorical layer refuses 64-bit
+// integer bands at open time. Samples pass through float64, which rounds class
+// codes beyond 2^53 to a neighboring integer that the integer check cannot catch,
+// so the lookup could silently pick the wrong mapping entry.
+func TestCategoricalRejectsInt64(t *testing.T) {
+	data, err := os.ReadFile("testdata/regions-int64.cog.tif")
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	zipPath := buildBundleFiles(t, t.TempDir(), "regions", map[string]string{
+		manifestName:     strings.Replace(validManifest, "file: regions.cog.tif", "file: sample.cog.tif", 1),
+		"sample.cog.tif": string(data),
+	})
+	repo := NewRepository(t.TempDir())
+	_, err = repo.Open(context.Background(), zipPath)
+	if err == nil || !strings.Contains(err.Error(), "Int64") {
+		t.Fatalf("Open = %v, want rejection of the Int64 band", err)
+	}
+}

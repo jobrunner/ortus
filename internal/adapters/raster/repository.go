@@ -397,6 +397,10 @@ func (r *Repository) openLayer(dir string, spec layerSpec) (*rasterLayer, error)
 		}, nil
 	}
 
+	if err := checkCategorical(ds, fmt.Sprintf("layer %q", spec.ID)); err != nil {
+		_ = ds.Close()
+		return nil, err
+	}
 	mapping, err := resolveMapping(spec, func(name string) ([]byte, error) {
 		p, perr := safeJoin(dir, name)
 		if perr != nil {
