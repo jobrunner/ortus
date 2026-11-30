@@ -25,4 +25,9 @@
 # 2026-11: -1 — ortus no longer executes that CREATE INDEX (the gazetteer is
 # opened read-only; the package build ships the index). AttributeIndexDDL only
 # formats the statement, so the G201 suppression went away.
-27
+#
+# 2026-11: -3 — the raster adapter reads COGs with jobrunner/geotiff (ADR-0019).
+# Samples arrive as float64 and the library opens the file itself, so the G115
+# bit-pattern narrowing, its G115 sibling for categorical values and the G304 on
+# the COG open all went away.
+24
