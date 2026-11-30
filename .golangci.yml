@@ -87,10 +87,10 @@ linters:
 
     gomodguard_v2:
       blocked:
-        # gocog zieht mongo-driver/bson transitiv ein (ADR-0013). Transitiv
-        # akzeptiert, aber NIE direkt im First-Party-Code importieren.
-        - module: go.mongodb.org/mongo-driver
-          reason: "Nur transitive Abhängigkeit über gocog (ADR-0013); nicht direkt verwenden."
+        # Der COG-Reader ist jobrunner/geotiff (ADR-0019); gocog samt seinem
+        # transitiven mongo-driver soll nicht zurückkommen.
+        - module: github.com/tingold/gocog
+          reason: "Ersetzt durch github.com/jobrunner/geotiff (ADR-0019)."
 
     nolintlint:
       require-explanation: true   # every //nolint must say WHY
