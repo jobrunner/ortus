@@ -74,9 +74,8 @@ fi
 # --- 3. Cloud Optimized GeoTIFF ----------------------------------------------
 echo ">> writing COG"
 COG="$WORK/koeppen.cog.tif"
-# LZW (not DEFLATE) is mandated for bundle COGs: the Go reader (tingold/gocog,
-# see docs/explanation/decisions/0013) reads LZW/uncompressed tiles correctly but trips over GDAL's
-# DEFLATE tiles. LZW keeps the COG compressed and lossless.
+# LZW keeps the COG compressed and lossless. The Go reader (jobrunner/geotiff, see
+# docs/explanation/decisions/0019) also reads DEFLATE and ZSTD; any lossless codec works.
 gdal_translate -of COG \
   -a_srs "$CANONICAL_CRS" \
   -co COMPRESS=LZW \

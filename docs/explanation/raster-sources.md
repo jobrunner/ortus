@@ -11,6 +11,8 @@ This plan is grounded in the current code (file:line references are to `master`)
 1. **Domain model:** rename `domain.GeoPackage` → `domain.Source` with a `Kind` (§2.2).
 2. **COG library:** spike done → **`tingold/gocog`** adopted; bundle COGs must use
    **`COMPRESS=LZW`** (gocog's DEFLATE decoder is broken). See [ADR-0013](decisions/0013-cog-reader-library.md).
+   *Superseded:* ortus now reads COGs with `jobrunner/geotiff`, which also reads DEFLATE
+   and ZSTD ([ADR-0019](decisions/0019-geotiff-reader.md)).
 3. **Runtime validation:** embed the JSON Schema (`go:embed`) and validate (§3.1, §5.3).
 4. **Sequencing:** start with the behavior-preserving refactor PR (§7 step 2); the COG
    spike runs independently.

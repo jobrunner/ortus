@@ -22,3 +22,4 @@ Each ADR captures one significant decision, its context, and consequences.
 | [0016](0016-bearing-convention-compass.md) | Bearing convention, boundary constraint & compass |
 | [0017](0017-prominence-source-rank.md) | Prominence source: OSM rank vs GeoNames (superseded by 0018) |
 | [0018](0018-composite-salience-prominence.md) | Composite salience: prominence-weighted anchor selection |
+| [0019](0019-geotiff-reader.md) | COG reader: jobrunner/geotiff replaces gocog (supersedes 0013) |

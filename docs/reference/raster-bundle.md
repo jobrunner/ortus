@@ -140,10 +140,11 @@ containing the pixel). COG standardizes **access**, not **meaning** — it does 
 what value `7` means, how many files a dataset has, or licensing. That is exactly what the
 bundle manifest adds on top.
 
-**Compression: use `LZW`.** Bundle COGs must be written with `COMPRESS=LZW` (or none).
-The Go reader ortus uses (`tingold/gocog`, see [ADR-0013](../explanation/decisions/0013-cog-reader-library.md))
-reads LZW/uncompressed tiles correctly but currently fails on GDAL's `DEFLATE` tiles. LZW
-stays lossless and compressed.
+**Compression: any lossless GDAL codec.** ortus reads COGs with `jobrunner/geotiff`
+(see [ADR-0019](../explanation/decisions/0019-geotiff-reader.md)), which decodes `LZW`,
+`DEFLATE` and `ZSTD`, with or without a predictor, as well as uncompressed tiles. Use a
+lossless codec: `LZW` is the safe default, `ZSTD` or `DEFLATE` with `PREDICTOR=2`
+(integers) or `PREDICTOR=3` (floats) usually compresses better.
 
 **Pixel registration is honored.** A COG tagged `AREA_OR_POINT=Point` (GeoTIFF
 `PixelIsPoint`, e.g. the Copernicus DEM) ties its georeference to pixel *centers*;
