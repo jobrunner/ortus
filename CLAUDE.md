@@ -37,7 +37,9 @@ Instanz (`127.0.0.1:9091`). Ein gleichnamiger Eintrag `ortus` in
 Server zeigen — dann messen die nativen Tools unbemerkt dort. Erkennbar an
 `list_sources`: stimmen die Quellen nicht mit dem lokalen Datenverzeichnis
 überein, ist es die falsche Instanz. `claude mcp get ortus` zeigt die wirksame
-Adresse.
+Adresse — aber nur im Projektverzeichnis aufgerufen; anderswo meldet es „No MCP
+server named ortus", obwohl der Eintrag existiert. Den entfernten Server als
+`ortus-prod` eintragen, nicht als `ortus`, dann kollidiert er nicht mit `.mcp.json`.
 
 **Ohne native MCP-Tools** (z. B. weil die Session vor `.mcp.json` startete):
 `make trace-summary` ruft dasselbe Tool über JSON-RPC auf (anderer Endpunkt als
