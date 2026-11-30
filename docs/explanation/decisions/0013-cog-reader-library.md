@@ -2,7 +2,7 @@
 
 ## Status
 
-Akzeptiert
+Abgelöst durch [ADR-0019](0019-geotiff-reader.md) (`jobrunner/geotiff`; die LZW-Pflicht entfällt).
 
 ## Kontext
 

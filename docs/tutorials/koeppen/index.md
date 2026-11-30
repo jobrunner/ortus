@@ -58,7 +58,7 @@ Real output and what each line means for the bundle:
 | `ColorInterp=Palette` | The band value **is** the class index (1–30) with a colour table attached. The COG conversion must **keep the palette / single band**, not expand to RGB — otherwise band 1 becomes the red channel, not the class. |
 | no `NoData` line; legend starts at **1** | Value **0 = ocean / no class**. The manifest must declare `nodata: 0`, otherwise a query over the sea hits the "unmapped value" error. |
 | WKT says WGS 84 but there is **no explicit EPSG code** | We stamp `EPSG:4326` during conversion (`-a_srs`) so the bundle's CRS is unambiguous. |
-| `COMPRESSION=PACKBITS` | Irrelevant for input; the **output must be LZW** (see Step 3). |
+| `COMPRESSION=PACKBITS` | Irrelevant for input; the output is written with LZW (see Step 3). |
 
 Confirm the value→class legend (the regex in `gen_manifest.py` expects this shape):
 
@@ -68,7 +68,7 @@ Confirm the value→class legend (the regex in `gen_manifest.py` expects this sh
    30: EF   Polar, frost                            [102 102 102]
 ```
 
-## Step 3 — Build the Cloud Optimized GeoTIFF (LZW, not DEFLATE)
+## Step 3 — Build the Cloud Optimized GeoTIFF (LZW)
 
 ```bash
 gdal_translate -of COG \
@@ -82,10 +82,9 @@ gdal_translate -of COG \
 
 Why these flags:
 
-- **`-co COMPRESS=LZW`** — **mandatory.** ortus's COG reader (`tingold/gocog`,
-  [ADR-0013](../../explanation/decisions/0013-cog-reader-library.md)) reads LZW and uncompressed
-  tiles correctly but **fails on GDAL's DEFLATE tiles**. LZW stays lossless and
-  compressed (here 14 MB).
+- **`-co COMPRESS=LZW`** — lossless and compact (here 14 MB). ortus's COG reader
+  (`jobrunner/geotiff`, [ADR-0019](../../explanation/decisions/0019-geotiff-reader.md)) also
+  reads `DEFLATE` and `ZSTD`; any lossless codec works.
 - **`-a_srs EPSG:4326`** — stamps the explicit EPSG code the source lacked. For a
   source in a *different* projection (e.g. ESDAC `EPSG:3035`), reproject first
   with `gdalwarp -t_srs EPSG:4326 -r near` — **`-r near`** because categorical
@@ -227,7 +226,8 @@ Stop the server when done: `pkill -f 'ortus --storage-path /tmp/koeppen/data'`.
 
 ## What to watch out for (checklist)
 
-1. **LZW, never DEFLATE** for the COG — gocog can't read GDAL's DEFLATE tiles.
+1. **Lossless compression** for the COG (LZW, DEFLATE or ZSTD) — never JPEG or lossy
+   WebP: a lossy codec changes class values.
 2. **Filename stem == manifest `id`** — or ingest fails with a clear mismatch error.
    Encode the reference **period** in the id (`…-1980-2016`), never `present`/`latest`.
 3. **`crs` is authoritative** — it must match the COG's real CRS. If the source

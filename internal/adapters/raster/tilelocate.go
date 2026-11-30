@@ -1,7 +1,5 @@
 package raster
 
-import "github.com/paulmach/orb"
-
 // tileHit is a point resolved to the acquired tile that holds it; the caller
 // must release(key) once done with tile.
 type tileHit struct {
@@ -86,9 +84,9 @@ func (t *tileset) probe(latDeg, lonDeg int, lon, lat float64) (hit tileHit, foun
 	if err != nil {
 		return tileHit{}, false, [2]int{}, err
 	}
-	px, py := ot.cog.PixelFromPoint(orb.Point{lon, lat}, 0)
-	w, h := ot.cog.Width(), ot.cog.Height()
-	if px >= 0 && py >= 0 && px < w && py < h {
+	px, py := pixelOf(ot.ds, lon, lat)
+	w, h := ot.ds.Width(), ot.ds.Height()
+	if inside(ot.ds, px, py) {
 		return tileHit{key: key, tile: ot, px: px, py: py}, true, [2]int{}, nil
 	}
 	t.release(key)

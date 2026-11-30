@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
-
-	"github.com/paulmach/orb"
-	"github.com/tingold/gocog"
 
 	"github.com/jobrunner/ortus/internal/domain"
 	"github.com/jobrunner/ortus/internal/ports/output"
@@ -35,7 +33,7 @@ layers:
     output_property: meters
 `
 
-// TestContinuousSingleCOG exercises the real gocog read → sampleToFloat path end
+// TestContinuousSingleCOG exercises the real GeoTIFF read path end
 // to end: the west square samples 100, the east 200, and a nodata (0) sample
 // yields no feature.
 func TestContinuousSingleCOG(t *testing.T) {
@@ -62,6 +60,53 @@ func TestContinuousSingleCOG(t *testing.T) {
 	}
 	if len(none) != 0 {
 		t.Fatalf("nodata = %+v, want no feature", none)
+	}
+}
+
+// TestContinuousCompressionsAndTypes pins the formats gocog could not read: a
+// DEFLATE COG of signed Int16 (negative values, as below-sea-level DEMs carry)
+// and a ZSTD COG of Float32 (fractional values). Both fixtures are regions.cog.tif
+// rescaled by gdal_translate; the expected values are gdallocationinfo's.
+func TestContinuousCompressionsAndTypes(t *testing.T) {
+	for _, tc := range []struct {
+		fixture    string
+		west, east float64
+	}{
+		{"testdata/regions-int16-deflate.cog.tif", -100, -200},
+		{"testdata/regions-float32-zstd.cog.tif", 0.5, 1},
+	} {
+		t.Run(filepath.Base(tc.fixture), func(t *testing.T) {
+			data, err := os.ReadFile(tc.fixture)
+			if err != nil {
+				t.Fatalf("read fixture: %v", err)
+			}
+			manifest := strings.Replace(continuousManifest, "file: regions.cog.tif", "file: sample.cog.tif", 1)
+			zipPath := buildBundleFiles(t, t.TempDir(), "regions", map[string]string{
+				manifestName:     manifest,
+				"sample.cog.tif": string(data),
+			})
+			repo := NewRepository(t.TempDir())
+			t.Cleanup(func() { _ = repo.Close(context.Background(), "regions") })
+			if _, err := repo.Open(context.Background(), zipPath); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			for _, p := range []struct {
+				lon  float64
+				want float64
+			}{{20, tc.west}, {80, tc.east}} {
+				got, err := repo.QueryPoint(context.Background(), "regions", "main", wgs84c(p.lon, 20))
+				if err != nil {
+					t.Fatalf("QueryPoint(%v): %v", p.lon, err)
+				}
+				if len(got) != 1 || got[0].Properties["meters"] != p.want {
+					t.Errorf("QueryPoint(%v) = %+v, want meters %v", p.lon, got, p.want)
+				}
+			}
+			none, err := repo.QueryPoint(context.Background(), "regions", "main", wgs84c(20, -20))
+			if err != nil || len(none) != 0 {
+				t.Errorf("nodata sample = (%+v, %v), want no feature", none, err)
+			}
+		})
 	}
 }
 
@@ -305,7 +350,7 @@ func TestTiledLayerRouting(t *testing.T) {
 }
 
 // TestTiledLayerIntegerLatitude pins the cell routing on a whole-degree latitude.
-// gocog spans a tile over [south, north] and computes its row as
+// A tile spans [south, north] and its row is
 // floor((north-lat)/res), so the north edge is row 0 and the south edge is one
 // past the last row. A point on lat 48.0 therefore lies in N47 (its top row), not
 // N48 — routing it to N48 read past the image and reported the DEM as absent
@@ -487,12 +532,12 @@ func buildTiledBundleFrom(t *testing.T, dir, id, manifestYAML string, tiles map[
 	return zipPath
 }
 
-// TestTileWindowCacheReuse verifies the per-handle decoded-window cache: a cluster
-// of nearby pixels (as a gazetteer request samples: elevation + a 3×3 exposure
-// window) decodes the covering block ONCE, and every cached sample is bit-identical
-// to a direct 1×1 read. This is the fix for the ~1 s gazetteer enrichment (10 DEM
-// samples that previously decoded the block 10 times).
-func TestTileWindowCacheReuse(t *testing.T) {
+// TestTileBlockCacheReuse verifies that a cluster of nearby samples (as a
+// gazetteer request takes: elevation + a 3×3 exposure window) decodes the
+// covering block ONCE through the repository's block cache. This guards the fix
+// for the ~1 s gazetteer enrichment, where 10 DEM samples decoded the block 10
+// times.
+func TestTileBlockCacheReuse(t *testing.T) {
 	dir := t.TempDir()
 	zipPath := buildTiledBundle(t, dir, "dem", tiledManifest, []string{"N20_E020.tif"})
 	repo := NewRepository(t.TempDir())
@@ -501,42 +546,22 @@ func TestTileWindowCacheReuse(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
-	// Reach the tile handle through the package internals.
-	ot, err := repo.sources["dem"].layers["elevation"].tiles.acquire([2]int{20, 20}, "N20_E020.tif")
-	if err != nil {
-		t.Fatalf("acquire: %v", err)
-	}
-	defer repo.sources["dem"].layers["elevation"].tiles.release([2]int{20, 20})
-	band := repo.sources["dem"].layers["elevation"].tiles.band
-
-	// A pixel well inside the tile, so the ±1 cluster stays in bounds.
-	px, py := ot.cog.PixelFromPoint(orb.Point{20.5, 20.5}, 0)
-	if px < 1 {
-		px = 1
-	}
-	if py < 1 {
-		py = 1
-	}
-
-	ot.mu.Lock()
-	defer ot.mu.Unlock()
-	cluster := [][2]int{{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, -1}, {1, -1}, {-1, 1}}
-	for _, d := range cluster {
-		gx, gy := px+d[0], py+d[1]
-		got, serr := ot.sampleAt(band, gx, gy)
-		if serr != nil {
-			t.Fatalf("sampleAt(%d,%d): %v", gx, gy, serr)
-		}
-		oracle, rerr := ot.cog.ReadWindow(gocog.Rectangle{X: gx, Y: gy, Width: 1, Height: 1})
-		if rerr != nil {
-			t.Fatalf("oracle ReadWindow(%d,%d): %v", gx, gy, rerr)
-		}
-		if want := oracle.At(band, 0, 0); got != want {
-			t.Errorf("sampleAt(%d,%d) = %d, want %d (must equal a 1×1 read)", gx, gy, got, want)
+	before := repo.blocks.Stats()
+	const step = 0.01 // well below the fixture's 1.40625° pixel, so all nine share a block
+	for dLat := -1.0; dLat <= 1; dLat++ {
+		for dLon := -1.0; dLon <= 1; dLon++ {
+			got, err := repo.QueryPoint(context.Background(), "dem", "elevation", wgs84c(20.5+dLon*step, 20.5+dLat*step))
+			if err != nil {
+				t.Fatalf("QueryPoint: %v", err)
+			}
+			if len(got) != 1 || got[0].Properties["meters"] != 100.0 {
+				t.Fatalf("QueryPoint = %+v, want meters 100", got)
+			}
 		}
 	}
-	if ot.reads != 1 {
-		t.Errorf("9 clustered samples caused %d window decodes, want 1 (cache reuse)", ot.reads)
+	after := repo.blocks.Stats()
+	if misses := after.Misses - before.Misses; misses != 1 {
+		t.Errorf("9 clustered samples caused %d block decodes, want 1 (cache reuse)", misses)
 	}
 }
 
@@ -602,7 +627,7 @@ func TestTiledConcurrentQueries(t *testing.T) {
 
 // TestCoverageRejectsSubPixelSliverOutsideEdges pins the west/north edge case.
 //
-// PixelFromPoint used to cast to int, which truncates TOWARD ZERO: a point just
+// gocog's PixelFromPoint used to cast to int, which truncates TOWARD ZERO: a point just
 // west of the raster (or just north of it) computed a small negative pixel and
 // truncated to 0, landing inside the image. The bounds check `px < 0` then could
 // not reject it, so a sub-pixel sliver read as covered — while the east and south

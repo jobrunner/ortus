@@ -59,7 +59,7 @@ depguard is green with no adapter→adapter allowance.
 The hexagonal import boundaries are now **enforced**, not just reviewed:
 `depguard` rules in `.golangci.yml` codify domain → ports → application →
 adapters → app and forbid inward/sideways imports (incl. adapter→adapter);
-`gomodguard` blocks direct use of `mongo-driver` (transitive via gocog, ADR-0013);
+`gomodguard` blocks `tingold/gocog`, the COG reader that ADR-0019 replaced;
 `go mod tidy -diff` gates module hygiene; `commitlint` guards the Conventional
 Commits release-please depends on. Run locally via `make arch` (folded into
 `make verify`); in CI via the Lint + Architecture jobs + the Commit Lint

@@ -14,8 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/paulmach/orb"
-	"github.com/tingold/gocog"
+	"github.com/jobrunner/geotiff"
 
 	"github.com/jobrunner/ortus/internal/domain"
 	"github.com/jobrunner/ortus/internal/ports/output"
@@ -28,10 +27,11 @@ type Repository struct {
 	cacheDir       string // parent dir for per-bundle unpack directories
 	tracer         output.Tracer
 	logger         *slog.Logger
-	tileCacheSize  int   // open-handle LRU bound for tiled layers (0 → default)
-	maxBundleBytes int64 // per-bundle extraction cap; 0 → defaultMaxBundleBytes
-	persistent     bool  // content-addressed cache: reuse extractions across restarts
-	prune          bool  // remove older cached extractions of a source after a new one loads
+	tileCacheSize  int            // open-handle LRU bound for tiled layers (0 → default)
+	maxBundleBytes int64          // per-bundle extraction cap; 0 → defaultMaxBundleBytes
+	persistent     bool           // content-addressed cache: reuse extractions across restarts
+	prune          bool           // remove older cached extractions of a source after a new one loads
+	blocks         *geotiff.Cache // decoded blocks, shared by every dataset of every bundle
 }
 
 type bundle struct {
@@ -41,30 +41,23 @@ type bundle struct {
 }
 
 type rasterLayer struct {
-	cog     *gocog.COG
-	file    *os.File
-	band    int // 0-based band index into RasterData
+	ds      *geotiff.Dataset
+	band    int // 0-based band index
 	nodata  *float64
 	mapping map[int64]map[string]interface{}
 
 	// Continuous layers (value_type: continuous) return the sampled pixel value
 	// directly as a float instead of looking it up in mapping. outputProp is the
 	// Feature property name (default "value"); the returned value is
-	// raw*scale + offset. dtype is cached from the COG so QueryPoint decodes the
-	// sample correctly (float bands come back as IEEE bit patterns).
+	// raw*scale + offset.
 	continuous bool
 	outputProp string
 	scale      float64
 	offset     float64
-	dtype      gocog.DataType
 
-	// tiles is set for a multi-tile continuous layer. When non-nil, cog/file are
-	// nil and QueryPoint routes to the tile covering the point instead.
+	// tiles is set for a multi-tile continuous layer. When non-nil, ds is nil and
+	// QueryPoint routes to the tile covering the point instead.
 	tiles *tileset
-
-	// readMu serializes reads on the single COG handle (gocog's reader is
-	// stateful). Unused for tiled layers, which lock per-tile in the tileset.
-	readMu sync.Mutex
 }
 
 // NewRepository creates a raster bundle repository. cacheDir is where bundle
@@ -73,6 +66,7 @@ func NewRepository(cacheDir string) *Repository {
 	return &Repository{
 		sources:  make(map[string]*bundle),
 		cacheDir: cacheDir,
+		blocks:   geotiff.NewCache(defaultBlockCacheBytes),
 		tracer:   output.NoOpTracer{},
 		logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -312,12 +306,6 @@ func (r *Repository) loadBundle(dir, sourceID, path string) (*bundle, error) {
 	return b, nil
 }
 
-// openCOGFile opens a COG whose path was produced by safeJoin (so it is confined
-// to the bundle dir). One suppression covers both the single-COG and tiled paths.
-func openCOGFile(path string) (*os.File, error) {
-	return os.Open(path) //#nosec G304 -- path validated by safeJoin to stay within the bundle dir
-}
-
 // continuousParams resolves a continuous layer's output property name and linear
 // scale/offset, applying the defaults (property "value", scale 1, offset 0).
 func continuousParams(spec layerSpec) (outputProp string, scale, offset float64) {
@@ -356,6 +344,7 @@ func (r *Repository) openTiledLayer(dir string, spec layerSpec) (*rasterLayer, e
 	if err != nil {
 		return nil, fmt.Errorf("layer %q: %w", spec.ID, err)
 	}
+	ts.blocks = r.blocks
 	return &rasterLayer{
 		band:       band - 1,
 		nodata:     spec.Nodata,
@@ -377,44 +366,41 @@ func (r *Repository) openLayer(dir string, spec layerSpec) (*rasterLayer, error)
 	if err != nil {
 		return nil, err
 	}
-	f, err := openCOGFile(cogPath)
+	ds, err := openDataset(cogPath, r.blocks)
 	if err != nil {
 		return nil, fmt.Errorf("opening COG %q: %w", spec.File, err)
-	}
-	c, err := gocog.Read(f)
-	if err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("reading COG %q: %w", spec.File, err)
 	}
 
 	band := spec.Band
 	if band == 0 {
 		band = 1
 	}
-	if band > c.BandCount() {
-		_ = f.Close()
-		return nil, fmt.Errorf("layer %q: band %d out of range (COG has %d band(s))", spec.ID, band, c.BandCount())
+	if band > ds.BandCount() {
+		_ = ds.Close()
+		return nil, fmt.Errorf("layer %q: band %d out of range (COG has %d band(s))", spec.ID, band, ds.BandCount())
 	}
 
 	if spec.isContinuous() {
-		if err := checkContinuous(c, fmt.Sprintf("layer %q", spec.ID)); err != nil {
-			_ = f.Close()
+		if err := checkContinuous(ds, fmt.Sprintf("layer %q", spec.ID)); err != nil {
+			_ = ds.Close()
 			return nil, err
 		}
 		outputProp, scale, offset := continuousParams(spec)
 		return &rasterLayer{
-			cog:        c,
-			file:       f,
+			ds:         ds,
 			band:       band - 1,
 			nodata:     spec.Nodata,
 			continuous: true,
 			outputProp: outputProp,
 			scale:      scale,
 			offset:     offset,
-			dtype:      c.DataType(),
 		}, nil
 	}
 
+	if err := checkCategorical(ds, fmt.Sprintf("layer %q", spec.ID)); err != nil {
+		_ = ds.Close()
+		return nil, err
+	}
 	mapping, err := resolveMapping(spec, func(name string) ([]byte, error) {
 		p, perr := safeJoin(dir, name)
 		if perr != nil {
@@ -423,93 +409,16 @@ func (r *Repository) openLayer(dir string, spec layerSpec) (*rasterLayer, error)
 		return readFileLimited(p, maxManifestBytes)
 	})
 	if err != nil {
-		_ = f.Close()
+		_ = ds.Close()
 		return nil, err
 	}
 
 	return &rasterLayer{
-		cog:     c,
-		file:    f,
+		ds:      ds,
 		band:    band - 1,
 		nodata:  spec.Nodata,
 		mapping: mapping,
 	}, nil
-}
-
-// checkContinuous validates that a COG is safe to sample as a continuous value:
-// a numeric band, and NOT WhiteIsZero — gocog's decoder inverts WhiteIsZero
-// (photometric 0) single-band data (value → max-value), which would silently
-// corrupt elevations. `what` is a label for the error (e.g. `layer "elevation"`).
-func checkContinuous(c *gocog.COG, what string) error {
-	if !isNumericDataType(c.DataType()) {
-		return fmt.Errorf("%s: value_type continuous requires a numeric COG band, got data type %d", what, c.DataType())
-	}
-	if c.PhotometricInterpretation() == 0 { // WhiteIsZero
-		return fmt.Errorf("%s: WhiteIsZero photometric interpretation is not supported for continuous layers (would invert values)", what)
-	}
-	return nil
-}
-
-// isNumericDataType reports whether a COG data type can be sampled as a
-// continuous numeric value. All integer and IEEE float types qualify; ASCII,
-// undefined, and rational types do not.
-func isNumericDataType(dt gocog.DataType) bool {
-	switch dt {
-	case gocog.DTByte, gocog.DTSByte,
-		gocog.DTSShort, gocog.DTSShortS,
-		gocog.DTSLong, gocog.DTSLongS,
-		gocog.DTFloat, gocog.DTDouble:
-		return true
-	default:
-		return false
-	}
-}
-
-// sampleToFloat decodes a raw sample (as returned by RasterData.At) to a float64
-// according to the band data type. Integer types come back as their true value;
-// IEEE float types come back as bit patterns and must be reinterpreted. The bool
-// is false for data types that cannot be sampled as a continuous value.
-func sampleToFloat(dt gocog.DataType, raw uint64) (float64, bool) {
-	// gocog packs the band value into the low bits of the uint64. Integer bands are
-	// decoded by masking to the band width (and sign-extending signed types) so no
-	// narrowing conversion is needed; float bands are IEEE bit patterns.
-	switch dt {
-	case gocog.DTFloat:
-		return float64(math.Float32frombits(uint32(raw))), true //#nosec G115 -- low 32 bits are the float32 pattern
-	case gocog.DTDouble:
-		return math.Float64frombits(raw), true
-	case gocog.DTByte:
-		return uintSample(raw, 8), true
-	case gocog.DTSShort:
-		return uintSample(raw, 16), true
-	case gocog.DTSLong:
-		return uintSample(raw, 32), true
-	case gocog.DTSByte:
-		return intSample(raw, 8), true
-	case gocog.DTSShortS:
-		return intSample(raw, 16), true
-	case gocog.DTSLongS:
-		return intSample(raw, 32), true
-	default:
-		return 0, false
-	}
-}
-
-// uintSample interprets the low `bits` of raw as an unsigned integer value.
-func uintSample(raw uint64, bits uint) float64 {
-	mask := uint64(1)<<bits - 1
-	return float64(raw & mask)
-}
-
-// intSample interprets the low `bits` of raw as a two's-complement signed integer
-// value, sign-extending via unsigned arithmetic (so no signed-narrowing cast).
-func intSample(raw uint64, bits uint) float64 {
-	mask := uint64(1)<<bits - 1
-	v := raw & mask
-	if v&(uint64(1)<<(bits-1)) != 0 { // sign bit set → negative
-		return -float64((^v + 1) & mask)
-	}
-	return float64(v)
 }
 
 // QueryPoint samples the layer at the coordinate (nearest-neighbor) and maps
@@ -531,49 +440,42 @@ func (r *Repository) QueryPoint(ctx context.Context, sourceID, layerName string,
 
 	// Multi-tile continuous layer: route to the tile covering the point.
 	if layer.tiles != nil {
-		return r.queryTiled(sourceID, layerName, coord, layer.tiles, span)
+		return r.queryTiled(ctx, sourceID, layerName, coord, layer.tiles, span)
 	}
 
-	px, py := layer.cog.PixelFromPoint(orb.Point{coord.X, coord.Y}, 0)
-	if px < 0 || py < 0 || px >= layer.cog.Width() || py >= layer.cog.Height() {
+	px, py := pixelOf(layer.ds, coord.X, coord.Y)
+	if !inside(layer.ds, px, py) {
 		// Outside the raster extent — no data, not an error.
 		return nil, nil
 	}
 
-	// gocog's COG has a single stateful reader; serialize reads to it so
-	// concurrent queries don't interleave Seek/Read on the same handle.
-	layer.readMu.Lock()
-	rd, err := layer.cog.ReadWindow(gocog.Rectangle{X: px, Y: py, Width: 1, Height: 1})
-	layer.readMu.Unlock()
+	v, err := sampleBand(ctx, layer.ds, layer.band, px, py)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(output.StatusError, "sample failed")
 		return nil, &domain.QueryError{SourceID: sourceID, Layer: layerName, Err: err}
 	}
-	raw := rd.At(layer.band, 0, 0)
 
 	if layer.continuous {
-		f, ok := sampleToFloat(layer.dtype, raw)
-		if !ok {
-			err := fmt.Errorf("continuous layer %q: unsupported data type %d", layerName, layer.dtype)
-			span.RecordError(err)
-			span.SetStatus(output.StatusError, "bad data type")
-			return nil, &domain.QueryError{SourceID: sourceID, Layer: layerName, Err: err}
-		}
-		if layer.nodata != nil && f == *layer.nodata {
+		if layer.nodata != nil && v == *layer.nodata {
 			return nil, nil // nodata sample — no match
 		}
 		return []domain.Feature{{
 			LayerName:  layerName,
-			Properties: map[string]interface{}{layer.outputProp: f*layer.scale + layer.offset},
+			Properties: map[string]interface{}{layer.outputProp: v*layer.scale + layer.offset},
 		}}, nil
 	}
 
-	value := int64(raw) //#nosec G115 -- categorical pixel values fit int64
-
-	if layer.nodata != nil && float64(value) == *layer.nodata {
+	if layer.nodata != nil && v == *layer.nodata {
 		return nil, nil // nodata sample — no match
 	}
+	if v != math.Trunc(v) {
+		err := fmt.Errorf("pixel value %v is not an integer (categorical layers map integer classes)", v)
+		span.RecordError(err)
+		span.SetStatus(output.StatusError, "non-integer value")
+		return nil, &domain.QueryError{SourceID: sourceID, Layer: layerName, Err: err}
+	}
+	value := int64(v)
 
 	props, ok := layer.mapping[value]
 	if !ok {
@@ -634,8 +536,8 @@ func (r *Repository) CoverageAt(sourceID, layerName string, coord domain.Coordin
 		return found, nil
 	}
 
-	px, py := layer.cog.PixelFromPoint(orb.Point{coord.X, coord.Y}, 0)
-	return px >= 0 && py >= 0 && px < layer.cog.Width() && py < layer.cog.Height(), nil
+	px, py := pixelOf(layer.ds, coord.X, coord.Y)
+	return inside(layer.ds, px, py), nil
 }
 
 // queryTiled samples a multi-tile continuous layer: it routes the point to the
@@ -643,7 +545,7 @@ func (r *Repository) CoverageAt(sourceID, layerName string, coord domain.Coordin
 // sample. A point no present tile holds yields no feature, not an error. That
 // absence alone does not say WHICH of the two it was — CoverageAt answers that,
 // and for a DEM the difference is water versus unknown.
-func (r *Repository) queryTiled(sourceID, layerName string, coord domain.Coordinate, ts *tileset, span output.Span) ([]domain.Feature, error) {
+func (r *Repository) queryTiled(ctx context.Context, sourceID, layerName string, coord domain.Coordinate, ts *tileset, span output.Span) ([]domain.Feature, error) {
 	hit, found, err := ts.locate(coord.X, coord.Y)
 	if err != nil {
 		span.RecordError(err)
@@ -654,31 +556,20 @@ func (r *Repository) queryTiled(sourceID, layerName string, coord domain.Coordin
 		return nil, nil // no tile holds this point — outside coverage (see CoverageAt)
 	}
 	defer ts.release(hit.key) // keep the tile pinned (uncloseable) until the read is done
-	ot, px, py := hit.tile, hit.px, hit.py
-	// Serialize reads on this tile's stateful reader; sampleAt also serves the pixel
-	// from a small cached decoded window, so a request's ~10 clustered DEM samples
-	// (elevation + 3×3 exposure) decode the covering block once, not ten times.
-	ot.mu.Lock()
-	raw, err := ot.sampleAt(ts.band, px, py)
-	ot.mu.Unlock()
+	// Clustered samples (elevation + 3×3 exposure) share a block, which the
+	// repository's block cache decodes once.
+	v, err := sampleBand(ctx, hit.tile.ds, ts.band, hit.px, hit.py)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(output.StatusError, "sample failed")
 		return nil, &domain.QueryError{SourceID: sourceID, Layer: layerName, Err: err}
 	}
-	f, ok := sampleToFloat(ot.dtype, raw)
-	if !ok {
-		err := fmt.Errorf("continuous tile layer %q: unsupported data type %d", layerName, ot.dtype)
-		span.RecordError(err)
-		span.SetStatus(output.StatusError, "bad data type")
-		return nil, &domain.QueryError{SourceID: sourceID, Layer: layerName, Err: err}
-	}
-	if ts.nodata != nil && f == *ts.nodata {
+	if ts.nodata != nil && v == *ts.nodata {
 		return nil, nil // nodata sample — no match
 	}
 	return []domain.Feature{{
 		LayerName:  layerName,
-		Properties: map[string]interface{}{ts.outputProp: f*ts.scale + ts.offset},
+		Properties: map[string]interface{}{ts.outputProp: v*ts.scale + ts.offset},
 	}}, nil
 }
 
@@ -712,8 +603,8 @@ func (r *Repository) Close(ctx context.Context, sourceID string) error {
 
 func (b *bundle) closeFiles() {
 	for _, l := range b.layers {
-		if l.file != nil {
-			_ = l.file.Close()
+		if l.ds != nil {
+			_ = l.ds.Close()
 		}
 		if l.tiles != nil {
 			l.tiles.close() // release the tile LRU's open handles
