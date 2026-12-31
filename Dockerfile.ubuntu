@@ -11,7 +11,7 @@ ARG BUILD_DATE=unknown
 # =============================================================================
 # Build stage - dev image includes Go 1.24.4 and all build tools
 # =============================================================================
-FROM ghcr.io/jobrunner/spatialite-base-image:ubuntu-dev-3.0.23@sha256:13b2549fb1f76ca437593de3248cd0fe13534ec78a1aeb73fc1d71e4fbe7e144 AS builder
+FROM ghcr.io/jobrunner/spatialite-base-image:ubuntu-dev-3.0.29@sha256:b5def507021855562e7907f85e6d5fba6742349b04db6dd7b505807b8b07b3df AS builder
 
 # Re-declare ARGs after FROM
 ARG VERSION
@@ -41,7 +41,7 @@ RUN CGO_ENABLED=1 go build \
 # =============================================================================
 # Runtime stage - minimal runtime image (SAME VERSION!)
 # =============================================================================
-FROM ghcr.io/jobrunner/spatialite-base-image:ubuntu-3.0.23@sha256:b837df548c3a81309cdc73a659f358e063cf6b9af7158992fe26555763e56edb
+FROM ghcr.io/jobrunner/spatialite-base-image:ubuntu-3.0.29@sha256:ef2318bd538f3f86bc4652243a41127ca5593d1e00118740616d5426ebe1ffa8
 
 USER root
 
