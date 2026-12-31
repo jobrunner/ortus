@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1](https://github.com/jobrunner/ortus/compare/v2.3.0...v2.3.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** bump jobrunner/spatialite-base-image to 3.0.52 ([1edc8f6](https://github.com/jobrunner/ortus/commit/1edc8f65d89564e192a2d0cb8440f74f949ddb82))
+* **deps:** bump jobrunner/spatialite-base-image to 3.0.52 ([b66170d](https://github.com/jobrunner/ortus/commit/b66170d7c8c012c4961aa06aeedae6156ff4e33f))
+
 ## [2.3.0](https://github.com/jobrunner/ortus/compare/v2.2.1...v2.3.0) (2026-12-31)
 
 
