@@ -12,6 +12,11 @@
 # The merge runs with the release GitHub App's token: a GITHUB_TOKEN merge
 # would not trigger release-please (tag + GitHub Release) or docker-release
 # (the images) on master.
+#
+# Bots are matched by account id, never by login. Renaming the app renames its
+# bot user (fieldworksdiary → legulus → mihi so far); a hard-coded login then
+# silently skipped every run. The app's bot is resolved from the minted
+# token's app-slug, Dependabot by its fixed login.
 name: Auto-release
 
 # pull_request_target: the release PR is opened by the app, and this workflow
@@ -31,9 +36,10 @@ concurrency:
 jobs:
   auto-release:
     runs-on: ubuntu-latest
-    # Only the release-please PR on this repo's own branch.
+    # Only the release-please PR on this repo's own branch. That the bot is
+    # the release app's is checked by id once the token is minted.
     if: >-
-      ${{ github.event.pull_request.user.login == 'release-please-fieldworksdiary[bot]'
+      ${{ github.event.pull_request.user.type == 'Bot'
       && github.event.pull_request.head.ref == 'release-please--branches--master'
       && github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
@@ -50,29 +56,41 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
+          app_bot="${APP_SLUG}[bot]"
+          app_bot_id="$(gh api "/users/${app_bot}" --jq .id)"
+          dependabot_id="$(gh api '/users/dependabot[bot]' --jq .id)"
+          if [[ "$PR_AUTHOR_ID" != "$app_bot_id" ]]; then
+            echo "Release PR was not opened by ${app_bot} (id ${app_bot_id}) — nothing to do."
+            exit 0
+          fi
+
           last_tag="$(gh release view --json tagName --jq .tagName)"
           # Authors of the non-merge commits between the last release and the
-          # base branch. Merge commits are skipped: they are made by whoever
-          # merged, the content comes from the PR's own commits. A commit
-          # without a linked GitHub account counts as human.
+          # base branch, as "<id> <login>". Merge commits are skipped: they are
+          # made by whoever merged, the content comes from the PR's own commits.
+          # A commit without a linked GitHub account (id 0) counts as human.
           authors="$(gh api "repos/$GH_REPO/compare/${last_tag}...${BASE_REF}" --paginate \
-            --jq '.commits[] | select((.parents | length) == 1) | .author.login // "unknown"' | sort -u)"
+            --jq '.commits[] | select((.parents | length) == 1) | "\(.author.id // 0) \(.author.login // "unknown")"' | sort -u)"
           echo "Commit authors since ${last_tag}:"
           echo "${authors:-<none>}"
-          # Every author must be one of the two bots (grep -v leaves nothing).
-          if [[ -n "$authors" ]] && ! grep -qvxF -e 'dependabot[bot]' -e 'release-please-fieldworksdiary[bot]' <<<"$authors"; then
+          # Every author must be one of the two bots: no id may be left over.
+          others="$(cut -d' ' -f1 <<<"$authors" | grep -vxF -e "$dependabot_id" -e "$app_bot_id" || true)"
+          if [[ -n "$authors" && -z "$others" ]]; then
             echo "Automated-only release — enabling auto-merge."
             gh pr merge --auto --merge "$PR_URL"
           else
             echo "Release contains human changes — leaving the merge to a human."
             # Withdraw only an auto-merge this workflow enabled on an earlier,
             # Dependabot-only state; one a human switched on stays.
-            enabled_by="$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest.enabledBy.login // ""')"
-            if [[ "$enabled_by" == "release-please-fieldworksdiary" || "$enabled_by" == "release-please-fieldworksdiary[bot]" ]]; then
+            enabled_by_id="$(gh api "repos/$GH_REPO/pulls/${PR_NUMBER}" --jq '.auto_merge.enabled_by.id // ""')"
+            if [[ "$enabled_by_id" == "$app_bot_id" ]]; then
               gh pr merge --disable-auto "$PR_URL"
             fi
           fi
