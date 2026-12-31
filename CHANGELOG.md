@@ -5,6 +5,62 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0](https://github.com/jobrunner/ortus/compare/v2.2.1...v2.3.0) (2026-12-31)
+
+
+### Features
+
+* **raster:** read COGs with jobrunner/geotiff instead of the gocog fork ([b657a97](https://github.com/jobrunner/ortus/commit/b657a97c112d4cbbaa5c0e7d16f5f081201b66b6))
+* **raster:** read COGs with jobrunner/geotiff instead of the gocog fork ([d12f0c7](https://github.com/jobrunner/ortus/commit/d12f0c7941f41799538da1a041c247d3f08f8fa3))
+
+
+### Bug Fixes
+
+* **deps:** apply govulncheck fixes ([acd0dc8](https://github.com/jobrunner/ortus/commit/acd0dc887128b591028ebe9a830e73826818e158))
+* **deps:** apply govulncheck fixes ([b9c0d43](https://github.com/jobrunner/ortus/commit/b9c0d4307de46b044ecefe26d1492858025d0f76))
+* **deps:** bump jobrunner/spatialite-base-image ([83cbbd2](https://github.com/jobrunner/ortus/commit/83cbbd2c02a46b80ee495185347959bb1dfb65a4))
+* **deps:** bump jobrunner/spatialite-base-image ([9f507d6](https://github.com/jobrunner/ortus/commit/9f507d6559481d2bc8cb92da4e9de06b3494d054))
+* **deps:** bump jobrunner/spatialite-base-image ([2a44556](https://github.com/jobrunner/ortus/commit/2a445566d118297252d30971822da083db528120))
+* **deps:** bump jobrunner/spatialite-base-image ([2dc1c7d](https://github.com/jobrunner/ortus/commit/2dc1c7de9b44a0af5617515aa4f12e4463e80d2f))
+* **deps:** bump jobrunner/spatialite-base-image ([b252b52](https://github.com/jobrunner/ortus/commit/b252b5243cac965364b303d1cc578a2702abdf01))
+* **deps:** bump jobrunner/spatialite-base-image ([7e7fb29](https://github.com/jobrunner/ortus/commit/7e7fb29a1c6ae9b7134382d4a9b183bfe8d68c02))
+* **deps:** bump jobrunner/spatialite-base-image ([fc47cc4](https://github.com/jobrunner/ortus/commit/fc47cc4ef675c427d10c5828676fb3a3b0b5fcb8))
+* **deps:** bump jobrunner/spatialite-base-image from ubuntu-3.0.16 to ubuntu-3.0.17 in the spatialite-base-image group ([8e3745a](https://github.com/jobrunner/ortus/commit/8e3745a2356cb2100d5cace1d655b5b7acc65007))
+* **deps:** bump jobrunner/spatialite-base-image from ubuntu-3.0.17 to ubuntu-3.0.18 in the spatialite-base-image group ([77fcd90](https://github.com/jobrunner/ortus/commit/77fcd90ba0a147a625412536093df5208e5aa840))
+* **deps:** bump jobrunner/spatialite-base-image from ubuntu-3.0.18 to ubuntu-3.0.19 in the spatialite-base-image group ([67b49e7](https://github.com/jobrunner/ortus/commit/67b49e73299be55807502126ce0e3ec45008fc8d))
+* **deps:** bump jobrunner/spatialite-base-image from ubuntu-3.0.19 to ubuntu-3.0.20 in the spatialite-base-image group ([901e26c](https://github.com/jobrunner/ortus/commit/901e26cd1b3aad645e715106eed11ed4834af71b))
+* **deps:** bump jobrunner/spatialite-base-image from ubuntu-3.0.20 to ubuntu-3.0.21 in the spatialite-base-image group ([3d40e6b](https://github.com/jobrunner/ortus/commit/3d40e6ba7c19c89777f9ebcd00ce91818150d2f9))
+* **deps:** bump jobrunner/spatialite-base-image from ubuntu-3.0.21 to ubuntu-3.0.23 in the spatialite-base-image group ([acb4de1](https://github.com/jobrunner/ortus/commit/acb4de10f6a69a553d996d4754549a5776b72295))
+* **deps:** bump jobrunner/spatialite-base-image from ubuntu-3.0.23 to ubuntu-3.0.29 in the spatialite-base-image group across 1 directory ([fb30dd3](https://github.com/jobrunner/ortus/commit/fb30dd313abbaeed0ddd278e0b4e6e9b88fecad4))
+* **deps:** bump the aws-sdk group across 1 directory with 4 updates ([5289b06](https://github.com/jobrunner/ortus/commit/5289b06f30eaf1e061acc8b231e77ad767c38110))
+* **deps:** bump the aws-sdk group across 1 directory with 4 updates ([c9e0e03](https://github.com/jobrunner/ortus/commit/c9e0e033f92738b6b4050fcf0a49ddd7afc0985b))
+* **deps:** bump the aws-sdk group with 3 updates ([ad0c835](https://github.com/jobrunner/ortus/commit/ad0c83540640d8d93c65fd0206e54ccfc73c2d71))
+* **deps:** bump the aws-sdk group with 3 updates ([e1a3fdc](https://github.com/jobrunner/ortus/commit/e1a3fdcf0e65d1ac8d2526ae4c8f6b8c0bbdfbfb))
+* **deps:** bump the aws-sdk group with 4 updates ([d90d45a](https://github.com/jobrunner/ortus/commit/d90d45a44fe01eb41c64d36e735ae1f4c72d9197))
+* **deps:** bump the aws-sdk group with 4 updates ([499aa84](https://github.com/jobrunner/ortus/commit/499aa845f4c0fa866c6fc65ebcefce8b08cadad0))
+* **deps:** bump the azure-sdk group across 1 directory with 2 updates ([016953f](https://github.com/jobrunner/ortus/commit/016953f04ee9081d61f4157a1a43174b733bacd5))
+* **deps:** bump the azure-sdk group across 1 directory with 2 updates ([a934851](https://github.com/jobrunner/ortus/commit/a9348519879bde4332c64659efcfd57f5237e234))
+* **deps:** bump the github-actions group across 1 directory with 7 updates ([593ce97](https://github.com/jobrunner/ortus/commit/593ce972f3f3e8c4b669c24f4eaef1d14ded49d5))
+* **deps:** bump the github-actions group across 1 directory with 7 updates ([a56caf0](https://github.com/jobrunner/ortus/commit/a56caf0ff434865d5c8d74531989519a12164931))
+* **deps:** bump the github-actions group with 2 updates ([f2e060d](https://github.com/jobrunner/ortus/commit/f2e060dea7415d1927595d260f60a562364f497e))
+* **deps:** bump the github-actions group with 2 updates ([93f0b4a](https://github.com/jobrunner/ortus/commit/93f0b4a6a1ca7c0d8ebce2ec8b9c086dc9d77b28))
+* **deps:** bump the github-actions group with 5 updates ([e587ce4](https://github.com/jobrunner/ortus/commit/e587ce48bef8b19513b344f23270cb7268c0031d))
+* **deps:** bump the github-actions group with 5 updates ([a885f8a](https://github.com/jobrunner/ortus/commit/a885f8aaaea42a35eb1381810bde8abbcd2c1bd4))
+* **deps:** bump the go-minor-patch group across 1 directory with 3 updates ([31ca57a](https://github.com/jobrunner/ortus/commit/31ca57afbc3af6f1eb1ff6cdc872bfe3bd656ed7))
+* **deps:** bump the go-minor-patch group across 1 directory with 3 updates ([f0bcd62](https://github.com/jobrunner/ortus/commit/f0bcd62c4432e67542f6f0fb483f448809682b1e))
+* **deps:** bump the go-minor-patch group across 1 directory with 6 updates ([f46c1d0](https://github.com/jobrunner/ortus/commit/f46c1d0d3e1c06244dd1a1d8bfa16a95208173b7))
+* **deps:** bump the go-minor-patch group across 1 directory with 6 updates ([7fe2045](https://github.com/jobrunner/ortus/commit/7fe2045313d4872344a62aaf459f4b16033dbed7))
+* **deps:** bump the opentelemetry group across 1 directory with 13 updates ([6b1042f](https://github.com/jobrunner/ortus/commit/6b1042f7d9f77d9ca423e4d1091aac7f2011e8cd))
+* **deps:** bump the opentelemetry group across 1 directory with 13 updates ([3df1cbc](https://github.com/jobrunner/ortus/commit/3df1cbcf50949903dc68b724e8e4e9cc8e5ade97))
+* **gocog:** honor PixelIsPoint raster registration ([e51477d](https://github.com/jobrunner/ortus/commit/e51477d634ae6e9f334d6d9af803256157aee5e6))
+* **gocog:** honor PixelIsPoint raster registration ([50abc91](https://github.com/jobrunner/ortus/commit/50abc91839a5cd3f30e8c76afb807ca2a308fa34))
+* **raster:** read the half-pixel tile rim from the neighboring tile ([7413782](https://github.com/jobrunner/ortus/commit/741378210316cc728cb267fac1ccb07255d656f8))
+* **raster:** reject 64-bit integer bands for categorical layers ([d1df7c6](https://github.com/jobrunner/ortus/commit/d1df7c67018a4fa91b27c0b98d22359df613dae0))
+* **raster:** route +180° longitude to the W180 tile ([2481c88](https://github.com/jobrunner/ortus/commit/2481c88071b3da13ea5f8cebe5778d31177f7837))
+* **raster:** route whole-degree latitudes to the tile below ([0a24af8](https://github.com/jobrunner/ortus/commit/0a24af863e6b372a17d76005bb11800f90135886))
+* **raster:** route whole-degree latitudes to the tile below ([780cdc6](https://github.com/jobrunner/ortus/commit/780cdc6f3e5b4730bb7c7e0c810b02ce43c4def0))
+* **raster:** try every neighbor tile and wrap at the antimeridian ([1662332](https://github.com/jobrunner/ortus/commit/1662332a2f26d0fa82d41e73260319ed744fcf6c))
+
 ## [2.2.1](https://github.com/jobrunner/ortus/compare/v2.2.0...v2.2.1) (2026-11-17)
 
 
