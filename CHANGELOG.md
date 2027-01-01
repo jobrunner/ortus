@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0](https://github.com/jobrunner/ortus/compare/v2.3.1...v3.0.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **docker:** the container now runs as uid/gid 10100:10100. Before starting 3.0.0 on existing volumes, change their owner once, e.g. `chown -R 10100:10100 <rastercache> <packages>`; otherwise the 0700 raster cache is unreadable and all raster sources fail to load.
+
+### Bug Fixes
+
+* **docker:** run as fixed uid/gid 10100 instead of the next free system id ([c19006f](https://github.com/jobrunner/ortus/commit/c19006fd1a21205c68f58d99bcee58cb3f63e12e))
+
 ## [2.3.1](https://github.com/jobrunner/ortus/compare/v2.3.0...v2.3.1) (2026-12-31)
 
 
