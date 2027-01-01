@@ -48,6 +48,14 @@ docker run -d --name "$NAME" -p "127.0.0.1:$PORT:8080" \
 	-e ORTUS_GAZETTEER_NAME_SOURCE_MANIFEST_PATH=/data/gazetteer/gazetteer-name-sources.yaml \
 	"$IMAGE" >/dev/null
 
+# Feste uid/gid (Dockerfile): wandert die ID mit einem Base-Image-Bump, werden
+# gemountete Volumes der alten ID unlesbar (0700-Raster-Cache → alle Raster weg).
+ids="$(docker exec "$NAME" sh -c 'echo "$(id -u):$(id -g)"')"
+if [[ "$ids" != "10100:10100" ]]; then
+	echo "FAIL: Container läuft als $ids, erwartet 10100:10100" >&2
+	exit 1
+fi
+
 SMOKE_LON=9.52316 SMOKE_LAT=49.76028 \
 SMOKE_UTM_X=537679.359 SMOKE_UTM_Y=5512109.406 \
 SMOKE_MGRS=32UNA3767912109 \

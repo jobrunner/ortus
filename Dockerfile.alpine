@@ -54,8 +54,14 @@ USER root
 # grid downloads are unavailable) and live under /usr/local/lib — see
 # SPATIALITE_LIBRARY_PATH below.
 
-# Create non-root user
-RUN addgroup -S ortus && adduser -S ortus -G ortus
+# Create non-root user with a FIXED uid/gid. Without -u/-g the tool takes the
+# next free system id, which moves whenever the base image adds a system user
+# (klogd=100 made ortus 100 -> 101) — and mounted volumes written by the old id
+# (the 0700 raster extraction cache) become unreadable. 10100 is outside the
+# system ranges and distinct from the base image's spatialite user (10001); if a
+# base image ever claims it, the build fails instead of drifting silently.
+# scripts/smoke-image.sh checks the id of every built image.
+RUN addgroup -S -g 10100 ortus && adduser -S -u 10100 -G ortus ortus
 
 # Create directories
 RUN mkdir -p /app/data /app/cache && \

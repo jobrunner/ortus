@@ -29,6 +29,20 @@ services:
       ORTUS_SERVER_CORS_ALLOWED_ORIGINS: "https://example.com,https://*.myapp.com"
 ```
 
+## Volume ownership
+
+The image runs as user `ortus` with the fixed uid/gid **10100:10100** (since
+3.0.0; earlier images took whatever system id was free —
+100:101 up to 2.2.x, 101:102 in 2.3.x). Every writable mount must belong to it,
+above all the raster extraction cache (`raster.extract_cache_dir`): its
+`<id>@<fingerprint>` dirs are created `0700`, so a cache written under another
+id can't be read and every raster source fails to load. When upgrading from an
+older image, change the owner once before the new container starts:
+
+```bash
+chown -R 10100:10100 /path/to/rastercache /path/to/geopackages
+```
+
 ## Verify before deploying
 
 Released images are signed (cosign keyless) by the Docker Release workflow on
