@@ -331,7 +331,7 @@ func TestQueryServiceTransformCoordinate(t *testing.T) {
 			coord := domain.NewCoordinate(10, 50, tt.coordSRID)
 			layer := &domain.Layer{SRID: tt.layerSRID}
 
-			_, ok, err := svc.transformCoordinate(context.Background(), coord, layer)
+			_, ok, err := svc.transformCoordinate(context.Background(), coord, layer, transformMemo{})
 			if ok != tt.wantOK {
 				t.Errorf("transformCoordinate() ok = %v, want %v", ok, tt.wantOK)
 			}

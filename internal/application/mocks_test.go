@@ -16,6 +16,9 @@ type mockRepository struct {
 	features map[string][]domain.Feature
 	openErr  error
 	queryErr error // if set, QueryPoint returns it (used to exercise error propagation)
+	// seen, when non-nil, records every coordinate QueryPoint receives, keyed
+	// "source:layer" — lets tests check what a layer was actually queried with.
+	seen map[string][]domain.Coordinate
 }
 
 func (m *mockRepository) Supports(_ string) bool { return true }
@@ -56,11 +59,14 @@ func (m *mockRepository) GetLayers(_ context.Context, packageID string) ([]domai
 	return nil, domain.ErrSourceNotFound
 }
 
-func (m *mockRepository) QueryPoint(_ context.Context, packageID, layerName string, _ domain.Coordinate) ([]domain.Feature, error) {
+func (m *mockRepository) QueryPoint(_ context.Context, packageID, layerName string, coord domain.Coordinate) ([]domain.Feature, error) {
 	if m.queryErr != nil {
 		return nil, m.queryErr
 	}
 	key := packageID + ":" + layerName
+	if m.seen != nil {
+		m.seen[key] = append(m.seen[key], coord)
+	}
 	if m.features != nil {
 		if features, ok := m.features[key]; ok {
 			return features, nil
