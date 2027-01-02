@@ -136,7 +136,8 @@ func TestQueryPointSRIDZeroIsWGS84(t *testing.T) {
 
 // countingTransformer records every Transform call by target SRID and by exact
 // input, and honors the context like the real transformer does. afterCall, when
-// set, runs after each successful call.
+// set, runs after each successful call. Results are distinguishable per target
+// (see fakeProjection), so a test can tell a projected coordinate from the input.
 type countingTransformer struct {
 	calls     map[int]int
 	byInput   map[transformKey]int
@@ -156,9 +157,15 @@ func (c *countingTransformer) Transform(ctx context.Context, coord domain.Coordi
 	if c.afterCall != nil {
 		c.afterCall()
 	}
-	coord.SRID = targetSRID
-	return coord, nil
+	return fakeProjection(coord, targetSRID), nil
 }
+
+// fakeProjection is countingTransformer's deterministic stand-in for a real
+// reprojection: shifted by the target SRID, so every target yields distinct X/Y.
+func fakeProjection(coord domain.Coordinate, targetSRID int) domain.Coordinate {
+	return domain.Coordinate{X: coord.X + float64(targetSRID), Y: coord.Y - float64(targetSRID), Z: coord.Z, SRID: targetSRID}
+}
+
 func (c *countingTransformer) IsSupported(_, _ int) bool { return true }
 
 func (c *countingTransformer) total() int {
@@ -174,6 +181,13 @@ func (c *countingTransformer) total() int {
 // the shape of the production source set, where one request used to repeat the
 // identical reprojection for every layer.
 func sharedSRIDRegistry() *SourceRegistry {
+	registry, _ := sharedSRIDRegistryWithRepo()
+	return registry
+}
+
+// sharedSRIDRegistryWithRepo is sharedSRIDRegistry that also returns its
+// repository, recording the coordinate every layer is queried with.
+func sharedSRIDRegistryWithRepo() (*SourceRegistry, *mockRepository) {
 	registry := newTestRegistry()
 	layers := map[string][]domain.Layer{
 		"a": {{Name: "l1", SRID: domain.SRIDWGS84, HasIndex: true}, {Name: "l2", SRID: domain.SRIDWGS84, HasIndex: true}},
@@ -183,6 +197,7 @@ func sharedSRIDRegistry() *SourceRegistry {
 	repo := &mockRepository{
 		packages: map[string]*domain.Source{},
 		features: map[string][]domain.Feature{},
+		seen:     map[string][]domain.Coordinate{},
 	}
 	registry.mu.Lock()
 	for id, ls := range layers {
@@ -197,7 +212,7 @@ func sharedSRIDRegistry() *SourceRegistry {
 		}
 	}
 	registry.mu.Unlock()
-	return registry
+	return registry, repo
 }
 
 // TestQueryPointTransformsOncePerTargetSRID: every layer in the same SRID needs
@@ -297,5 +312,55 @@ func TestQueryPointMemoHonorsExpiredContext(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) || !errors.Is(err, domain.ErrTransformFailed) {
 		t.Fatalf("err = %v, want the context error surfaced as ErrTransformFailed", err)
+	}
+}
+
+// layerSRIDs maps each "source:layer" of sharedSRIDRegistry to its SRID.
+var layerSRIDs = map[string]int{"a:l1": domain.SRIDWGS84, "a:l2": domain.SRIDWGS84, "b:l1": domain.SRIDWGS84, "c:l1": 3035}
+
+// TestQueryPointMemoHitPassesProjection: a layer served from the memo must be
+// queried with the projected coordinate and the target SRID — not the original
+// input — exactly like the layer that triggered the transform.
+func TestQueryPointMemoHitPassesProjection(t *testing.T) {
+	registry, repo := sharedSRIDRegistryWithRepo()
+	svc := newQueryServiceWithTransformer(registry, &countingTransformer{})
+	in := domain.Coordinate{X: 477114, Y: 5549798, SRID: 25832}
+
+	if _, err := svc.QueryPoint(context.Background(), domain.QueryRequest{Coordinate: in}); err != nil {
+		t.Fatalf("QueryPoint: %v", err)
+	}
+	for key, srid := range layerSRIDs {
+		want := fakeProjection(in, srid)
+		if got := repo.seen[key]; len(got) != 1 || got[0] != want {
+			t.Fatalf("%s queried with %+v, want [%+v]", key, got, want)
+		}
+	}
+}
+
+// TestQueryBatchMemoHitPassesProjection: the same for the batch path, where the
+// memo is shared across points as well — each layer must receive every point's
+// own projection, in input order, duplicates included.
+func TestQueryBatchMemoHitPassesProjection(t *testing.T) {
+	registry, repo := sharedSRIDRegistryWithRepo()
+	svc := newQueryServiceWithTransformer(registry, &countingTransformer{})
+	coords := []domain.Coordinate{
+		{X: 477114, Y: 5549798, SRID: 25832},
+		{X: 478000, Y: 5550000, SRID: 25832},
+		{X: 477114, Y: 5549798, SRID: 25832},
+	}
+
+	if _, err := svc.QueryBatch(context.Background(), coords, nil, nil); err != nil {
+		t.Fatalf("QueryBatch: %v", err)
+	}
+	for key, srid := range layerSRIDs {
+		got := repo.seen[key]
+		if len(got) != len(coords) {
+			t.Fatalf("%s queried %d times, want %d", key, len(got), len(coords))
+		}
+		for i, c := range coords {
+			if want := fakeProjection(c, srid); got[i] != want {
+				t.Fatalf("%s point %d queried with %+v, want %+v", key, i, got[i], want)
+			}
+		}
 	}
 }
