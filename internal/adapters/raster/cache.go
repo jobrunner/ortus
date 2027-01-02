@@ -84,7 +84,11 @@ func (r *Repository) openPersistent(sourceID, path string, span output.Span) (*b
 		_ = os.RemoveAll(tmp)
 		// A concurrent extractor (e.g. overlapping rolling update on a shared volume)
 		// may have created the target first — reuse it rather than fail.
-		if complete, cerr := isComplete(target); cerr == nil && complete {
+		complete, cerr := isComplete(target)
+		if cerr != nil {
+			return nil, cerr
+		}
+		if complete {
 			span.AddEvent("cache_reuse_after_race")
 			r.logger.Info("reusing concurrently-created raster extraction", "id", sourceID, "fingerprint", fp, "dir", target)
 			return r.loadBundle(target, sourceID, path)

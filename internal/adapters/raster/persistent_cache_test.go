@@ -102,7 +102,11 @@ func TestPersistentUnreadableCacheFailsFast(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dirs[0], 0o700) })
 
-	_, err := persistentRepo(cache).Open(ctx, zipPath)
+	// A 1-byte extraction cap: should the Open start extracting anyway (and clean
+	// up after itself), the cap error replaces the permission error below.
+	r := persistentRepo(cache)
+	r.SetMaxBundleBytes(1)
+	_, err := r.Open(ctx, zipPath)
 	if err == nil {
 		t.Fatal("Open on an unreadable cache dir must fail")
 	}
