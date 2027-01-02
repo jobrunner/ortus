@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.1](https://github.com/jobrunner/ortus/compare/v3.0.0...v3.0.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **raster:** fail fast when the extraction cache is unreadable ([1c2a605](https://github.com/jobrunner/ortus/commit/1c2a605395d25314ed40f0f29d449deb31d3b0fd))
+* **raster:** fail fast when the extraction cache is unreadable ([ea1f2be](https://github.com/jobrunner/ortus/commit/ea1f2beec49a4011ce04acbda42408875f0f6481))
+* **raster:** keep the cache permission error after a failed rename ([cc794db](https://github.com/jobrunner/ortus/commit/cc794dbd32786e5a7be1e24a468e0f672d259ca2))
+
 ## [3.0.0](https://github.com/jobrunner/ortus/compare/v2.3.1...v3.0.0) (2027-01-01)
 
 
