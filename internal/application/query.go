@@ -348,9 +348,11 @@ func (s *QueryService) queryLayer(ctx context.Context, sourceID string, layer *d
 // needs no locking. Failures are not cached: they abort the request anyway.
 type transformMemo map[transformKey]domain.Coordinate
 
+// transformKey holds the full (SRID-normalized) input coordinate, height
+// included, so points differing in any component never share a result.
 type transformKey struct {
-	x, y     float64
-	from, to int
+	coord domain.Coordinate
+	to    int
 }
 
 // transformCoordinate transforms the coordinate to the layer's SRID if needed,
@@ -374,8 +376,11 @@ func (s *QueryService) transformCoordinate(ctx context.Context, coord domain.Coo
 		return coord, false, nil
 	}
 
-	key := transformKey{x: coord.X, y: coord.Y, from: coord.SRID, to: layer.SRID}
-	if cached, ok := memo[key]; ok {
+	// A hit is only served while the context is live: once query.timeout has
+	// expired, the transformer's context check must still run so the request
+	// fails with the deadline (504) instead of answering from the memo.
+	key := transformKey{coord: coord, to: layer.SRID}
+	if cached, ok := memo[key]; ok && ctx.Err() == nil {
 		return cached, true, nil
 	}
 

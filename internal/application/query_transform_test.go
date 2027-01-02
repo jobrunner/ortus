@@ -134,16 +134,28 @@ func TestQueryPointSRIDZeroIsWGS84(t *testing.T) {
 	}
 }
 
-// countingTransformer records every Transform call by target SRID.
+// countingTransformer records every Transform call by target SRID and by exact
+// input, and honors the context like the real transformer does. afterCall, when
+// set, runs after each successful call.
 type countingTransformer struct {
-	calls map[int]int
+	calls     map[int]int
+	byInput   map[transformKey]int
+	afterCall func()
 }
 
-func (c *countingTransformer) Transform(_ context.Context, coord domain.Coordinate, targetSRID int) (domain.Coordinate, error) {
+func (c *countingTransformer) Transform(ctx context.Context, coord domain.Coordinate, targetSRID int) (domain.Coordinate, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Coordinate{}, err
+	}
 	if c.calls == nil {
 		c.calls = map[int]int{}
+		c.byInput = map[transformKey]int{}
 	}
 	c.calls[targetSRID]++
+	c.byInput[transformKey{coord: coord, to: targetSRID}]++
+	if c.afterCall != nil {
+		c.afterCall()
+	}
 	coord.SRID = targetSRID
 	return coord, nil
 }
@@ -227,27 +239,63 @@ func TestQueryPointInSourceTransformsOncePerTargetSRID(t *testing.T) {
 }
 
 // TestQueryBatchTransformsOncePerPointAndTargetSRID: the batch path reprojects
-// each distinct point once per target SRID, however many layers share it.
+// each distinct point once per target SRID, however many layers share it. The
+// points differ in one component each (X, Y, height, input SRID), so a memo key
+// that ignored any of them would merge two and show up as a missing call; the
+// duplicate must still get its own response, in input order.
 func TestQueryBatchTransformsOncePerPointAndTargetSRID(t *testing.T) {
 	tr := &countingTransformer{}
 	svc := newQueryServiceWithTransformer(sharedSRIDRegistry(), tr)
+	base := domain.Coordinate{X: 477114, Y: 5549798, SRID: 25832}
 	coords := []domain.Coordinate{
-		{X: 477114, Y: 5549798, SRID: 25832},
-		{X: 478000, Y: 5550000, SRID: 25832},
-		{X: 477114, Y: 5549798, SRID: 25832}, // duplicate point
+		base,
+		{X: 478000, Y: base.Y, SRID: base.SRID},  // X differs
+		{X: base.X, Y: 5550000, SRID: base.SRID}, // Y differs
+		{X: base.X, Y: base.Y, Z: 300, SRID: base.SRID}, // height differs
+		{X: base.X, Y: base.Y, SRID: 32632},             // input SRID differs
+		base,                                            // duplicate
 	}
 
 	out, err := svc.QueryBatch(context.Background(), coords, nil, nil)
 	if err != nil {
 		t.Fatalf("QueryBatch: %v", err)
 	}
+	if len(out) != len(coords) {
+		t.Fatalf("got %d responses, want %d", len(out), len(coords))
+	}
 	for i, r := range out {
+		if r.Coordinate != coords[i] {
+			t.Fatalf("response %d echoes %+v, want %+v (input order)", i, r.Coordinate, coords[i])
+		}
 		if r.TotalFeatures != 4 {
 			t.Fatalf("point %d: TotalFeatures = %d, want 4", i, r.TotalFeatures)
 		}
 	}
-	// 2 distinct points × 2 target SRIDs.
-	if tr.calls[domain.SRIDWGS84] != 2 || tr.calls[3035] != 2 || tr.total() != 4 {
-		t.Fatalf("transform calls = %v, want 2 per target SRID", tr.calls)
+	// 5 distinct points × 2 target SRIDs, each exactly once.
+	if tr.calls[domain.SRIDWGS84] != 5 || tr.calls[3035] != 5 || len(tr.byInput) != 10 {
+		t.Fatalf("transform calls = %v (%d distinct), want 5 per target SRID", tr.calls, len(tr.byInput))
+	}
+	for k, n := range tr.byInput {
+		if n != 1 {
+			t.Fatalf("%+v transformed %d times, want once", k, n)
+		}
+	}
+}
+
+// TestQueryPointMemoHonorsExpiredContext: once the query context has expired,
+// a memoized projection must not be served — the transformer's context check
+// has to run, so the request fails with the context error (504 for a deadline)
+// instead of answering the remaining layers as if nothing happened.
+func TestQueryPointMemoHonorsExpiredContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tr := &countingTransformer{afterCall: cancel} // expires right after the first transform
+
+	svc := newQueryServiceWithTransformer(sharedSRIDRegistry(), tr)
+	_, err := svc.QueryPointInSource(ctx, "a", domain.QueryRequest{
+		Coordinate: domain.Coordinate{X: 477114, Y: 5549798, SRID: 25832},
+	})
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, domain.ErrTransformFailed) {
+		t.Fatalf("err = %v, want the context error surfaced as ErrTransformFailed", err)
 	}
 }
