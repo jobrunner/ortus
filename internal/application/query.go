@@ -144,9 +144,11 @@ func (s *QueryService) QueryPoint(ctx context.Context, req domain.QueryRequest) 
 
 	span.SetAttributes(output.Int("ortus.sources.queried", len(sourceIDs)))
 
-	// Query each source
+	// One memo for the whole request: layers of different sources often share
+	// an SRID, and each would otherwise repeat the identical reprojection.
+	memo := transformMemo{}
 	for _, sid := range sourceIDs {
-		result, err := s.QueryPointInSource(ctx, sid, req)
+		result, err := s.queryPointInSource(ctx, sid, req, memo)
 		if errors.Is(err, domain.ErrTransformFailed) {
 			// Not a per-source problem: the transformer is shared, so every other
 			// source in a foreign SRID would be dropped as well. Answering with the
@@ -219,6 +221,12 @@ func (s *QueryService) selectSources(sourceID string) ([]string, error) {
 
 // QueryPointInSource performs a point query in a specific source.
 func (s *QueryService) QueryPointInSource(ctx context.Context, sourceID string, req domain.QueryRequest) (*domain.QueryResult, error) {
+	return s.queryPointInSource(ctx, sourceID, req, transformMemo{})
+}
+
+// queryPointInSource is QueryPointInSource with a caller-owned transform memo,
+// so QueryPoint can share reprojections across all sources of one request.
+func (s *QueryService) queryPointInSource(ctx context.Context, sourceID string, req domain.QueryRequest, memo transformMemo) (*domain.QueryResult, error) {
 	start := time.Now()
 
 	ctx, span := s.tracer.Start(ctx, "QueryService.QueryPointInSource",
@@ -251,7 +259,7 @@ func (s *QueryService) QueryPointInSource(ctx context.Context, sourceID string, 
 	// Query each layer
 	maxReached := false
 	for _, layer := range pkg.Layers {
-		reached, err := s.queryLayer(ctx, sourceID, &layer, &req, result)
+		reached, err := s.queryLayer(ctx, sourceID, &layer, &req, result, memo)
 		if err != nil {
 			span.RecordError(err)
 			span.SetStatus(output.StatusError, "transform failed")
@@ -281,7 +289,7 @@ func (s *QueryService) QueryPointInSource(ctx context.Context, sourceID string, 
 // queryLayer queries a single layer and appends results. Returns true if max
 // features reached. The only error it returns is a failed coordinate transform
 // (ErrTransformFailed); adapter errors stay isolated to the layer.
-func (s *QueryService) queryLayer(ctx context.Context, sourceID string, layer *domain.Layer, req *domain.QueryRequest, result *domain.QueryResult) (bool, error) {
+func (s *QueryService) queryLayer(ctx context.Context, sourceID string, layer *domain.Layer, req *domain.QueryRequest, result *domain.QueryResult, memo transformMemo) (bool, error) {
 	ctx, span := s.tracer.Start(ctx, "QueryService.queryLayer",
 		output.WithAttributes(
 			output.String("ortus.source.id", sourceID),
@@ -292,7 +300,7 @@ func (s *QueryService) queryLayer(ctx context.Context, sourceID string, layer *d
 	)
 	defer span.End()
 
-	queryCoord, ok, err := s.transformCoordinate(ctx, req.Coordinate, layer)
+	queryCoord, ok, err := s.transformCoordinate(ctx, req.Coordinate, layer, memo)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(output.StatusError, "transform failed")
@@ -332,13 +340,26 @@ func (s *QueryService) queryLayer(ctx context.Context, sourceID string, layer *d
 	return maxReached, nil
 }
 
-// transformCoordinate transforms the coordinate to the layer's SRID if needed.
-// ok=false with a nil error means no transformer is wired, so the layer is
-// skipped. A failed transform is returned as ErrTransformFailed (still matching
-// context.Canceled / DeadlineExceeded when that was the cause): it is a server
-// fault, and swallowing it turned a broken transformer into silently incomplete
-// answers.
-func (s *QueryService) transformCoordinate(ctx context.Context, coord domain.Coordinate, layer *domain.Layer) (domain.Coordinate, bool, error) {
+// transformMemo remembers the reprojections done within one request. Every
+// layer in the same SRID needs the identical transformed coordinate; without
+// the memo a query over 13 sources ran the same SpatiaLite transform up to 12
+// times, and under load each call queued for one of the transformer's few
+// pooled connections. Scoped to a single request and used sequentially, so it
+// needs no locking. Failures are not cached: they abort the request anyway.
+type transformMemo map[transformKey]domain.Coordinate
+
+type transformKey struct {
+	x, y     float64
+	from, to int
+}
+
+// transformCoordinate transforms the coordinate to the layer's SRID if needed,
+// reusing a result already in memo. ok=false with a nil error means no
+// transformer is wired, so the layer is skipped. A failed transform is returned
+// as ErrTransformFailed (still matching context.Canceled / DeadlineExceeded
+// when that was the cause): it is a server fault, and swallowing it turned a
+// broken transformer into silently incomplete answers.
+func (s *QueryService) transformCoordinate(ctx context.Context, coord domain.Coordinate, layer *domain.Layer, memo transformMemo) (domain.Coordinate, bool, error) {
 	if coord.SRID == 0 {
 		// 0 is the "WGS84 implied" default (see checkSRID); EPSG:0 itself is
 		// not transformable.
@@ -351,6 +372,11 @@ func (s *QueryService) transformCoordinate(ctx context.Context, coord domain.Coo
 	if s.transformer == nil {
 		s.logger.Debug("skipping layer due to SRID mismatch", "layer", layer.Name, "layer_srid", layer.SRID, "query_srid", coord.SRID)
 		return coord, false, nil
+	}
+
+	key := transformKey{x: coord.X, y: coord.Y, from: coord.SRID, to: layer.SRID}
+	if cached, ok := memo[key]; ok {
+		return cached, true, nil
 	}
 
 	ctx, span := s.tracer.Start(ctx, "QueryService.transformCoordinate",
@@ -370,6 +396,7 @@ func (s *QueryService) transformCoordinate(ctx context.Context, coord domain.Coo
 		span.SetStatus(output.StatusError, "transform failed")
 		return coord, false, fmt.Errorf("%w: EPSG:%d -> EPSG:%d: %w", domain.ErrTransformFailed, coord.SRID, layer.SRID, err)
 	}
+	memo[key] = transformed
 	return transformed, true, nil
 }
 

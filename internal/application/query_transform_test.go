@@ -133,3 +133,121 @@ func TestQueryPointSRIDZeroIsWGS84(t *testing.T) {
 		t.Fatalf("srid 0: err = %v, resp %+v; want both sources", err, resp)
 	}
 }
+
+// countingTransformer records every Transform call by target SRID.
+type countingTransformer struct {
+	calls map[int]int
+}
+
+func (c *countingTransformer) Transform(_ context.Context, coord domain.Coordinate, targetSRID int) (domain.Coordinate, error) {
+	if c.calls == nil {
+		c.calls = map[int]int{}
+	}
+	c.calls[targetSRID]++
+	coord.SRID = targetSRID
+	return coord, nil
+}
+func (c *countingTransformer) IsSupported(_, _ int) bool { return true }
+
+func (c *countingTransformer) total() int {
+	n := 0
+	for _, v := range c.calls {
+		n += v
+	}
+	return n
+}
+
+// sharedSRIDRegistry builds four layers across three sources that share two
+// foreign SRIDs (4326 twice in one source plus once in another, 3035 once) —
+// the shape of the production source set, where one request used to repeat the
+// identical reprojection for every layer.
+func sharedSRIDRegistry() *SourceRegistry {
+	registry := newTestRegistry()
+	layers := map[string][]domain.Layer{
+		"a": {{Name: "l1", SRID: domain.SRIDWGS84, HasIndex: true}, {Name: "l2", SRID: domain.SRIDWGS84, HasIndex: true}},
+		"b": {{Name: "l1", SRID: domain.SRIDWGS84, HasIndex: true}},
+		"c": {{Name: "l1", SRID: 3035, HasIndex: true}},
+	}
+	repo := &mockRepository{
+		packages: map[string]*domain.Source{},
+		features: map[string][]domain.Feature{},
+	}
+	registry.mu.Lock()
+	for id, ls := range layers {
+		repo.packages[id] = &domain.Source{ID: id, Layers: ls}
+		for _, l := range ls {
+			repo.features[id+":"+l.Name] = []domain.Feature{{ID: 1, LayerName: l.Name}}
+		}
+		registry.sources[id] = &sourceEntry{
+			Source: &domain.Source{ID: id, Indexed: true, Layers: ls},
+			Repo:   repo,
+			Status: domain.StatusReady,
+		}
+	}
+	registry.mu.Unlock()
+	return registry
+}
+
+// TestQueryPointTransformsOncePerTargetSRID: every layer in the same SRID needs
+// the identical reprojection, so a request transforms once per distinct target
+// SRID — not once per layer. Under load each redundant call queued for one of
+// the transformer's few pooled connections.
+func TestQueryPointTransformsOncePerTargetSRID(t *testing.T) {
+	tr := &countingTransformer{}
+	svc := newQueryServiceWithTransformer(sharedSRIDRegistry(), tr)
+
+	resp, err := svc.QueryPoint(context.Background(), domain.QueryRequest{
+		Coordinate: domain.Coordinate{X: 477114, Y: 5549798, SRID: 25832},
+	})
+	if err != nil {
+		t.Fatalf("QueryPoint: %v", err)
+	}
+	if resp.TotalFeatures != 4 {
+		t.Fatalf("TotalFeatures = %d, want 4 (every layer still queried)", resp.TotalFeatures)
+	}
+	if tr.calls[domain.SRIDWGS84] != 1 || tr.calls[3035] != 1 || tr.total() != 2 {
+		t.Fatalf("transform calls = %v, want one per target SRID", tr.calls)
+	}
+}
+
+// TestQueryPointInSourceTransformsOncePerTargetSRID: the single-source entry
+// point shares the reprojection across that source's layers as well.
+func TestQueryPointInSourceTransformsOncePerTargetSRID(t *testing.T) {
+	tr := &countingTransformer{}
+	svc := newQueryServiceWithTransformer(sharedSRIDRegistry(), tr)
+
+	if _, err := svc.QueryPointInSource(context.Background(), "a", domain.QueryRequest{
+		Coordinate: domain.Coordinate{X: 477114, Y: 5549798, SRID: 25832},
+	}); err != nil {
+		t.Fatalf("QueryPointInSource: %v", err)
+	}
+	if tr.total() != 1 {
+		t.Fatalf("transform calls = %v, want 1", tr.calls)
+	}
+}
+
+// TestQueryBatchTransformsOncePerPointAndTargetSRID: the batch path reprojects
+// each distinct point once per target SRID, however many layers share it.
+func TestQueryBatchTransformsOncePerPointAndTargetSRID(t *testing.T) {
+	tr := &countingTransformer{}
+	svc := newQueryServiceWithTransformer(sharedSRIDRegistry(), tr)
+	coords := []domain.Coordinate{
+		{X: 477114, Y: 5549798, SRID: 25832},
+		{X: 478000, Y: 5550000, SRID: 25832},
+		{X: 477114, Y: 5549798, SRID: 25832}, // duplicate point
+	}
+
+	out, err := svc.QueryBatch(context.Background(), coords, nil, nil)
+	if err != nil {
+		t.Fatalf("QueryBatch: %v", err)
+	}
+	for i, r := range out {
+		if r.TotalFeatures != 4 {
+			t.Fatalf("point %d: TotalFeatures = %d, want 4", i, r.TotalFeatures)
+		}
+	}
+	// 2 distinct points × 2 target SRIDs.
+	if tr.calls[domain.SRIDWGS84] != 2 || tr.calls[3035] != 2 || tr.total() != 4 {
+		t.Fatalf("transform calls = %v, want 2 per target SRID", tr.calls)
+	}
+}

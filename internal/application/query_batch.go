@@ -44,8 +44,11 @@ func (s *QueryService) QueryBatch(ctx context.Context, coords []domain.Coordinat
 		out[i] = &domain.QueryResponse{Coordinate: coords[i]}
 	}
 
+	// Shared across sources and layers: each point is reprojected once per
+	// target SRID, however many layers share it.
+	memo := transformMemo{}
 	for _, sid := range sourceIDs {
-		if err := s.queryBatchSource(ctx, sid, coords, properties, out); err != nil {
+		if err := s.queryBatchSource(ctx, sid, coords, properties, out, memo); err != nil {
 			if isContextErr(err) {
 				// Cancellation/deadline is global to the shared context — abort and
 				// surface it so a timed-out batch is a real failure, not empty success.
@@ -103,7 +106,7 @@ func (s *QueryService) resolveBatchSources(sources []string) ([]string, error) {
 
 // queryBatchSource resolves one source's layers for all points and adds a
 // per-point QueryResult (when it has features) to the matching response.
-func (s *QueryService) queryBatchSource(ctx context.Context, sid string, coords []domain.Coordinate, properties []string, out []*domain.QueryResponse) error {
+func (s *QueryService) queryBatchSource(ctx context.Context, sid string, coords []domain.Coordinate, properties []string, out []*domain.QueryResponse, memo transformMemo) error {
 	pkg, err := s.registry.GetSource(ctx, sid)
 	if err != nil {
 		return err
@@ -114,7 +117,7 @@ func (s *QueryService) queryBatchSource(ctx context.Context, sid string, coords 
 		results[i] = domain.QueryResult{SourceID: pkg.ID, SourceName: pkg.Name, Kind: pkg.Kind, License: pkg.License}
 	}
 	for li := range pkg.Layers {
-		if err := s.batchLayer(ctx, sid, &pkg.Layers[li], coords, properties, results); err != nil {
+		if err := s.batchLayer(ctx, sid, &pkg.Layers[li], coords, properties, results, memo); err != nil {
 			return err // context or transform error → abort this source (and the batch)
 		}
 	}
@@ -140,7 +143,7 @@ func (s *QueryService) queryBatchSource(ctx context.Context, sid string, coords 
 // failed transform, or a context error (cancellation or the server's
 // query.timeout deadline), is returned so the batch aborts instead of reporting a misleading empty result; any other
 // adapter error is isolated (logged, this layer contributes nothing).
-func (s *QueryService) batchLayer(ctx context.Context, sid string, layer *domain.Layer, coords []domain.Coordinate, properties []string, results []domain.QueryResult) error {
+func (s *QueryService) batchLayer(ctx context.Context, sid string, layer *domain.Layer, coords []domain.Coordinate, properties []string, results []domain.QueryResult, memo transformMemo) error {
 	tc := make([]domain.Coordinate, 0, len(coords))
 	idxs := make([]int, 0, len(coords))
 	for i, c := range coords {
@@ -154,7 +157,7 @@ func (s *QueryService) batchLayer(ctx context.Context, sid string, layer *domain
 		if len(results[i].Features) >= s.maxFeatures || c.Validate() != nil {
 			continue
 		}
-		qc, ok, err := s.transformCoordinate(ctx, c, layer)
+		qc, ok, err := s.transformCoordinate(ctx, c, layer, memo)
 		if err != nil {
 			return err
 		}
