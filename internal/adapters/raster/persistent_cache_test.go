@@ -3,8 +3,11 @@ package raster
 import (
 	"archive/zip"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -43,8 +46,8 @@ func TestPersistentReuseSkipsReextract(t *testing.T) {
 		t.Fatalf("want exactly 1 cache dir, got %v", dirs)
 	}
 	dir := dirs[0]
-	if !isComplete(dir) {
-		t.Fatalf("cache dir %q missing completion marker", dir)
+	if ok, err := isComplete(dir); err != nil || !ok {
+		t.Fatalf("cache dir %q missing completion marker (err=%v)", dir, err)
 	}
 	// Drop a sentinel; a genuine reuse leaves it untouched, a re-extract would not
 	// produce it (the freshly-renamed dir wouldn't contain it).
@@ -71,6 +74,53 @@ func TestPersistentReuseSkipsReextract(t *testing.T) {
 	}
 	if _, err := os.Stat(sentinel); err != nil {
 		t.Errorf("sentinel gone → the bundle was re-extracted instead of reused: %v", err)
+	}
+}
+
+// TestPersistentUnreadableCacheFailsFast: a cache dir the process may not read (it
+// belongs to another uid — the container user changed with a base-image bump) must
+// fail the Open at once with an error naming the problem. It must not count as
+// "no cache": that re-extracted every bundle (the 28 GB DEM filled the disk) and
+// then failed with a misleading "rename … file exists".
+func TestPersistentUnreadableCacheFailsFast(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	ctx := context.Background()
+	cache := t.TempDir()
+	zipPath := buildBundle(t, t.TempDir(), "regions", validManifest)
+
+	if _, err := persistentRepo(cache).Open(ctx, zipPath); err != nil {
+		t.Fatalf("first Open: %v", err)
+	}
+	dirs := cacheDirs(t, cache)
+	if len(dirs) != 1 {
+		t.Fatalf("want exactly 1 cache dir, got %v", dirs)
+	}
+	if err := os.Chmod(dirs[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dirs[0], 0o700) })
+
+	// A 1-byte extraction cap: should the Open start extracting anyway (and clean
+	// up after itself), the cap error replaces the permission error below.
+	r := persistentRepo(cache)
+	r.SetMaxBundleBytes(1)
+	_, err := r.Open(ctx, zipPath)
+	if err == nil {
+		t.Fatal("Open on an unreadable cache dir must fail")
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("error should wrap fs.ErrPermission, got %v", err)
+	}
+	for _, want := range []string{dirs[0], "uid"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should mention %q", err, want)
+		}
+	}
+	tmps, _ := filepath.Glob(filepath.Join(cache, persistentTempPrefix+"*"))
+	if len(tmps) != 0 {
+		t.Errorf("must not start a re-extraction, found %v", tmps)
 	}
 }
 

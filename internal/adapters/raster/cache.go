@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -54,7 +56,11 @@ func (r *Repository) openPersistent(sourceID, path string, span output.Span) (*b
 	}
 	target := filepath.Join(r.cacheRoot(), sourceID+"@"+fp)
 
-	if isComplete(target) {
+	complete, err := isComplete(target)
+	if err != nil {
+		return nil, err
+	}
+	if complete {
 		span.AddEvent("cache_reuse")
 		r.logger.Info("reusing cached raster extraction", "id", sourceID, "fingerprint", fp, "dir", target)
 		return r.loadBundle(target, sourceID, path)
@@ -78,7 +84,11 @@ func (r *Repository) openPersistent(sourceID, path string, span output.Span) (*b
 		_ = os.RemoveAll(tmp)
 		// A concurrent extractor (e.g. overlapping rolling update on a shared volume)
 		// may have created the target first — reuse it rather than fail.
-		if isComplete(target) {
+		complete, cerr := isComplete(target)
+		if cerr != nil {
+			return nil, cerr
+		}
+		if complete {
 			span.AddEvent("cache_reuse_after_race")
 			r.logger.Info("reusing concurrently-created raster extraction", "id", sourceID, "fingerprint", fp, "dir", target)
 			return r.loadBundle(target, sourceID, path)
@@ -126,9 +136,22 @@ func zipFingerprint(path string) (string, error) {
 // isComplete reports whether dir is a fully-extracted cache dir (its completeMarker
 // exists). A partial extraction — dir absent, or present without the marker — is
 // never reused.
-func isComplete(dir string) bool {
+//
+// Any other stat failure is returned, not read as "absent": a cache dir owned by
+// another uid (the container user moved with a base-image bump) would otherwise
+// trigger a full re-extraction that can fill the disk and then fails on the rename
+// onto the existing dir.
+func isComplete(dir string) (bool, error) {
 	_, err := os.Stat(filepath.Join(dir, completeMarker))
-	return err == nil
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
+		return false, fmt.Errorf("checking raster cache %q as uid:gid %d:%d (owner or mode of the cache dir wrong?): %w",
+			dir, os.Getuid(), os.Getgid(), err)
+	}
 }
 
 // writeCompleteMarker drops the completeMarker into dir. Called as the LAST step
